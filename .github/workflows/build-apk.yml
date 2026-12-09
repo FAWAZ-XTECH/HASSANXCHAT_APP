@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build Hassan X Chat Debug APK
 
 on:
   push:
@@ -17,7 +17,7 @@ jobs:
   build-debug-apk:
     name: Build Hassan X Chat Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -27,62 +27,80 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: '21'
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Accept Android SDK licenses and install SDK components
+      - name: Accept Android SDK licenses and install required SDK packages
+        shell: bash
         run: |
-          { yes || true; } | sdkmanager --licenses > /dev/null
-          sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          set -euo pipefail
+          { yes || true; } | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36-ext1" \
+            "build-tools;36.0.0"
+          sdkmanager --list_installed
 
-      - name: Set up Gradle
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.3.1"
+          gradle-version: '9.3.1'
 
-      - name: Ensure Gradle Wrapper is ready
+      - name: Generate Gradle Wrapper if missing
+        shell: bash
         run: |
-          if [ ! -f gradlew ] || [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            gradle wrapper --gradle-version 9.3.1
+          set -euo pipefail
+          if [[ ! -f ./gradlew || ! -f ./gradle/wrapper/gradle-wrapper.jar ]]; then
+            gradle wrapper --gradle-version 9.3.1 --distribution-type bin
           fi
           chmod +x ./gradlew
+          ./gradlew --version
 
-      - name: Restore debug signing keystore
+      - name: Create debug signing keystore if missing
+        shell: bash
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+          set -euo pipefail
+          if [[ ! -f debug.keystore ]]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Ensure Secrets default configuration exists
+      - name: Verify Secrets Gradle Plugin default properties
+        shell: bash
         run: |
-          if [ ! -f .env ] && [ ! -f .env.example ]; then
-            touch .env.example
-          fi
+          set -euo pipefail
+          test -f .env.example || touch .env.example
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK output
-        run: ls -lh app/build/outputs/apk/debug/app-debug.apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [[ ! -f "$APK_PATH" ]]; then
+            echo "APK was not found at: $APK_PATH"
+            echo "Available APK files:"
+            find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: hassan-x-chat-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
           if-no-files-found: error
+          retention-days: 14
+          
