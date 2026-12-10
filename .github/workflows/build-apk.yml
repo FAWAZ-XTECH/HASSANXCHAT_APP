@@ -77,7 +77,8 @@ jobs:
           tag_name: v1.0-${{ github.run_number }}
           name: About Dev - Dark Mods (Debug Build #${{ github.run_number }})
           body: |
-            Automated pure Java + XML debug APK build for **About Dev - HASSANXPARAMERTER** (`com.HASSAN.aboutdev`).
+            Automated pure Java + XML debug APK build for **About Dev - Dark Mods** (`com.darkmods.aboutdev`).
           files: app/build/outputs/apk/debug/app-debug.apk
           draft: false
           prerelease: false
+          
