@@ -1,35 +1,90 @@
-name: Build Debug APK
+
+name: Build Hassan X Chat Debug APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: hassan-x-chat-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-debug-apk:
+  build:
+    name: Build Hassan X Chat Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
+      # 1. Checkout
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Java 21
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      # 3. Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '15859902'
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools platforms;android-36-ext1 build-tools;36.0.0'
 
-      - name: Prepare debug keystore
+      # 4. Install project Gradle version
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      # 5. Verify project
+      - name: Verify project files
+        shell: bash
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
+          set -euo pipefail
+
+          echo "Checking Hassan X Chat project..."
+
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/wrapper/gradle-wrapper.properties
+          test -f gradle/libs.versions.toml
+          test -f .env.example
+
+          echo "Project configuration verified."
+
+      # 6. Verify Android SDK
+      - name: Verify Android SDK installation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          sdkmanager --list_installed
+
+          test -d "$ANDROID_HOME/platforms/android-36-ext1"
+          test -d "$ANDROID_HOME/build-tools/36.0.0"
+
+          echo "Required Android SDK components found."
+
+      # 7. Create debug keystore
+      - name: Prepare debug keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -41,44 +96,39 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build debug APK
+      # 8. Build APK
+      - name: Build Debug APK
         run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleDebug
+          gradle --no-daemon \
+            :app:assembleDebug \
+            --stacktrace
 
-      - name: Verify APK exists and size is under 5 MB
+      # 9. Verify APK
+      - name: Verify APK output
+        id: apk
+        shell: bash
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "Error: APK not found at $APK_PATH"
-            exit 1
-          fi
-          SIZE_BYTES=$(stat -c%s "$APK_PATH")
-          if [ "$SIZE_BYTES" -le 0 ]; then
-            echo "Error: APK is empty"
-            exit 1
-          fi
-          if [ "$SIZE_BYTES" -ge 5242880 ]; then
-            echo "Error: APK size ($SIZE_BYTES bytes) exceeds 5 MB limit"
-            exit 1
-          fi
-          echo "Verified $APK_PATH ($SIZE_BYTES bytes)"
+          set -euo pipefail
 
-      - name: Upload APK workflow artifact
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "APK was not generated!"
+            find app/build/outputs -type f -name "*.apk" || true
+            exit 1
+          fi
+
+          echo "path=$APK" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK"
+
+          echo "APK generated successfully!"
+
+      # 10. Upload APK
+      - name: Upload Hassan X Chat APK
         uses: actions/upload-artifact@v4
         with:
-          name: about-dev-dark-mods-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: HASSAN-X-CHAT-DEBUG-APK
+          path: ${{ steps.apk.outputs.path }}
           if-no-files-found: error
-
-      - name: Publish APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0-${{ github.run_number }}
-          name: About Dev - Dark Mods (Debug Build #${{ github.run_number }})
-          body: |
-            Automated pure Java + XML debug APK build for **About Dev - Dark Mods** (`com.darkmods.aboutdev`).
-          files: app/build/outputs/apk/debug/app-debug.apk
-          draft: false
-          prerelease: false
+          retention-days: 14
           
