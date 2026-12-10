@@ -1,4 +1,5 @@
-name: Build Debug APK
+
+name: Build Hassan X Chat Debug APK
 
 on:
   push:
@@ -10,141 +11,102 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-debug-apk-${{ github.ref }}
+  group: hassan-x-chat-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-debug-apk:
+  build:
     name: Build Hassan X Chat Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21 (Temurin)
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: '21'
 
+      # Android SDK setup
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools platforms;android-36.1 build-tools;36.0.0'
 
-      - name: Accept Android SDK licenses and install SDK components
-        run: |
-          { yes || true; } | sdkmanager --licenses > /dev/null
-          sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
-
+      # Gradle 9.3.1
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.3.1"
+          gradle-version: '9.3.1'
 
-      - name: Ensure Gradle Wrapper is ready
+      # Verify project files
+      - name: Verify project configuration
+        shell: bash
         run: |
-          if [ ! -f gradlew ] || [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            gradle wrapper --gradle-version 9.3.1
-          fi
-          chmod +x ./gradlew
-
-      - name: Restore debug signing keystore
+          set -euo pipefail
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/libs.versions.toml
+          test -f gradle/wrapper/gradle-wrapper.properties
+          test -f .env.example
+          echo "Project files verified."
+      # Verify Android SDK
+      - name: Verify Android SDK
+        shell: bash
         run: |
+          set -euo pipefail
+          echo "Installed Android SDK packages:"
+          sdkmanager --list_installed
+          test -d "$ANDROID_HOME/platforms/android-36.1"
+          test -d "$ANDROID_HOME/build-tools/36.0.0"
+          echo "Android SDK verification passed."
+      # Debug signing
+      - name: Prepare debug keystore
+        shell: bash
+        run: |
+          set -euo pipefail
           if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
-
-      - name: Ensure Secrets default configuration exists
-        run: |
-          if [ ! -f .env ] && [ ! -f .env.example ]; then
-            touch .env.example
-          fi
-
-      - name: Configure Firebase google-services.json from GitHub Secrets
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-          DEFAULT_WEB_CLIENT_ID: ${{ secrets.DEFAULT_WEB_CLIENT_ID }}
-        run: |
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > app/google-services.json
-            else
-              echo "::error::Missing app/google-services.json. Add GOOGLE_SERVICES_JSON (or GOOGLE_SERVICES_JSON_BASE64) in GitHub Repository Settings -> Secrets and variables -> Actions."
-              exit 1
-            fi
-          fi
-
-          python3 - <<'PY'
-          import json
-          import os
-          import sys
-
-          path = "app/google-services.json"
-          try:
-              with open(path, "r", encoding="utf-8") as f:
-                  data = json.load(f)
-          except Exception as exc:
-              print(f"::error::app/google-services.json is not valid JSON: {exc}")
-              sys.exit(1)
-
-          expected_pkg = "com.aistudio.hassanxchat.vqrtxz"
-          clients = data.get("client", [])
-          matching = [
-              c for c in clients
-              if c.get("client_info", {})
-                  .get("android_client_info", {})
-                  .get("package_name") == expected_pkg
-          ]
-          if not matching:
-              print(
-                  f"::error::app/google-services.json does not contain an Android app configuration for '{expected_pkg}'."
-              )
-              sys.exit(1)
-
-          has_web_client = any(
-              o.get("client_type") == 3 and o.get("client_id")
-              for c in matching
-              for o in (
-                  c.get("oauth_client", [])
-                  + c.get("services", {}).get("appinvite_service", {}).get("other_platform_oauth_client", [])
-              )
-          )
-          if not has_web_client and not os.environ.get("DEFAULT_WEB_CLIENT_ID", "").strip():
-              print(
-                  "::error::app/google-services.json does not contain an OAuth Web Client (client_type: 3) needed to generate default_web_client_id. Enable Google Sign-In in Firebase Console -> Authentication -> Sign-in method and re-download google-services.json, or add the DEFAULT_WEB_CLIENT_ID secret."
-              )
-              sys.exit(1)
-          print("Firebase google-services.json validated.")
-          PY
-
+      # Build APK
       - name: Build Debug APK
-        env:
-          DEFAULT_WEB_CLIENT_ID: ${{ secrets.DEFAULT_WEB_CLIENT_ID }}
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Verify APK output
-        run: ls -lh app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Debug APK artifact
+        run: |
+          gradle --no-daemon \
+            :app:assembleDebug \
+            --stacktrace
+      # Verify APK
+      - name: Verify APK
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK" ]; then
+            echo "APK not generated!"
+            find app/build/outputs -type f -name "*.apk" || true
+            exit 1
+          fi
+          echo "path=$APK" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK"
+      # Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: hassan-x-chat-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
+          name: HASSAN-X-CHAT-DEBUG-APK
+          path: ${{ steps.apk.outputs.path }}
           if-no-files-found: error
+          retention-days: 14
