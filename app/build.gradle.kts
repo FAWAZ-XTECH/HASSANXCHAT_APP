@@ -70,6 +70,57 @@ android {
   }
 }
 
+val googleServicesFile = layout.projectDirectory.file("google-services.json")
+val googleServicesJsonProvider = providers.fileContents(googleServicesFile).asText
+val hasGoogleServicesFile = googleServicesJsonProvider.map { it.isNotBlank() }.orElse(false)
+val hasWebClientIdInGoogleServices = googleServicesJsonProvider
+  .map { json -> Regex("\"client_type\"\\s*:\\s*3\\b").containsMatchIn(json) }
+  .orElse(false)
+val fallbackWebClientIdProvider = providers.gradleProperty("defaultWebClientId")
+  .orElse(providers.environmentVariable("DEFAULT_WEB_CLIENT_ID"))
+  .map { it.trim() }
+  .orElse("")
+
+android {
+  defaultConfig {
+    val fallbackClientId = fallbackWebClientIdProvider.get()
+    if (!hasWebClientIdInGoogleServices.get() && fallbackClientId.isNotEmpty()) {
+      resValue("string", "default_web_client_id", fallbackClientId)
+    }
+  }
+}
+
+val verifyFirebaseConfig = tasks.register("verifyFirebaseConfig") {
+  val hasJson = hasGoogleServicesFile
+  val hasWebClient = hasWebClientIdInGoogleServices
+  val fallbackClientId = fallbackWebClientIdProvider
+  doLast {
+    val jsonPresent = hasJson.get()
+    val webClientPresent = hasWebClient.get() || fallbackClientId.get().isNotEmpty()
+    if (!jsonPresent && !webClientPresent) {
+      throw GradleException(
+        "Missing Firebase configuration: app/google-services.json was not found, so " +
+          "R.string.default_web_client_id cannot be generated for Google Sign-In. " +
+          "Download google-services.json from Firebase Console (with Google Sign-In enabled) " +
+          "and place it at app/google-services.json, or configure the GOOGLE_SERVICES_JSON " +
+          "GitHub Actions Secret."
+      )
+    }
+    if (!webClientPresent) {
+      throw GradleException(
+        "Missing Google OAuth Web Client ID: app/google-services.json does not contain " +
+          "an oauth_client entry with client_type: 3, and DEFAULT_WEB_CLIENT_ID is not set. " +
+          "Enable Google Sign-In in Firebase Console -> Authentication -> Sign-in method, " +
+          "re-download google-services.json, or provide DEFAULT_WEB_CLIENT_ID."
+      )
+    }
+  }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+  dependsOn(verifyFirebaseConfig)
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
