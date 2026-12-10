@@ -21,18 +21,15 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Setup Java
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      # 3. Setup Android SDK without the problematic setup action
       - name: Configure Android SDK
         shell: bash
         run: |
@@ -41,7 +38,7 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 
           if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
-            echo "Android SDK not found!"
+            echo "ERROR: Android SDK not found!"
             exit 1
           fi
 
@@ -55,28 +52,28 @@ jobs:
           fi
 
           if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-            echo "sdkmanager not found!"
+            echo "ERROR: sdkmanager not found!"
             exit 1
           fi
 
-          echo "Using: $SDKMANAGER"
+          echo "Using SDK Manager: $SDKMANAGER"
 
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
           set -o pipefail
 
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
-            "platforms;android-36-ext1" \
+            "platforms;android-36.1" \
             "build-tools;36.0.0"
 
-      # 4. Setup Gradle
+          echo "Android SDK configuration completed."
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
-      # 5. Verify project files
       - name: Check project configuration
         shell: bash
         run: |
@@ -89,7 +86,6 @@ jobs:
 
           echo "Project files found."
 
-      # 6. Prepare Gradle Wrapper
       - name: Ensure Gradle Wrapper
         shell: bash
         run: |
@@ -102,7 +98,6 @@ jobs:
 
           chmod +x gradlew
 
-      # 7. Prepare debug keystore
       - name: Prepare Debug Keystore
         shell: bash
         run: |
@@ -120,14 +115,12 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      # 8. Build APK
       - name: Build Debug APK
         run: |
           ./gradlew :app:assembleDebug \
             --no-daemon \
             --stacktrace
 
-      # 9. Verify APK
       - name: Verify APK
         shell: bash
         run: |
@@ -137,15 +130,16 @@ jobs:
 
           if [ ! -f "$APK" ]; then
             echo "APK not found!"
-            echo "Available APK files:"
+
             find app/build/outputs -type f -name "*.apk" || true
+
             exit 1
           fi
 
           ls -lh "$APK"
+
           echo "APK build successful!"
 
-      # 10. Upload APK
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
