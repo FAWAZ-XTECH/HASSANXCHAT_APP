@@ -325,4 +325,29 @@ test("Statuses, Groups, Channels, Communities, and Admin Security (with email_ve
   await assertFails(
     realAdminDb.collection("adminLogs").doc("log_1").update({ details: "Altered" })
   );
+
+  // Platform config: normal user cannot write, admin can create/update, signed-in user can read
+  const configPayload = {
+    maintenanceMode: false,
+    allowNewRegistrations: true,
+    allowPublicChannels: true,
+    allowStatusUpdates: true,
+    announcementEnabled: true,
+    announcementBanner: "Welcome to Hassan X Chat Web & Android!",
+    maxMessageLength: 2000,
+    updatedBy: ADMIN_UID,
+    updatedAt: ts,
+  };
+  await assertFails(
+    aliceDb.collection("platformConfig").doc("settings").set({
+      ...configPayload,
+      updatedBy: ALICE_UID,
+    })
+  );
+  await assertSucceeds(
+    realAdminDb.collection("platformConfig").doc("settings").set(configPayload)
+  );
+  await assertSucceeds(
+    aliceDb.collection("platformConfig").doc("settings").get()
+  );
 });

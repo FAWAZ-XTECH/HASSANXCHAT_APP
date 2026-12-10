@@ -310,6 +310,23 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorName", "action", "targetId", "targetType", "details", "createdAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Admin-managed platform settings and moderation flags.",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": { "type": "boolean" },
+        "allowNewRegistrations": { "type": "boolean" },
+        "allowPublicChannels": { "type": "boolean" },
+        "allowStatusUpdates": { "type": "boolean" },
+        "announcementEnabled": { "type": "boolean" },
+        "announcementBanner": { "type": "string" },
+        "maxMessageLength": { "type": "integer" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maintenanceMode", "allowNewRegistrations", "allowPublicChannels", "allowStatusUpdates", "announcementEnabled", "announcementBanner", "maxMessageLength", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -380,6 +397,10 @@
     "/adminLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdminLog" },
       "description": "Immutable admin audit logs."
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Admin-managed platform configuration settings."
     }
   }
 }
